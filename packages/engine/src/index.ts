@@ -22,3 +22,4 @@ export * from './transcript-edit';
 export * from './rough-cut';
 
 export * from './audio-finishing';
+export * from './jump-cuts';

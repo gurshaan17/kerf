@@ -1,3 +1,4 @@
+import { JumpCutsControl } from '../jump-cuts/JumpCutsDialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   DragEvent as ReactDragEvent,
@@ -29,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  Blend,
   Waves,
   ZoomIn,
   ZoomOut,
@@ -1040,6 +1042,7 @@ export function Timeline({
           >
             Auto cut
           </Button>
+          <JumpCutsControl icon={<Blend size={14} />} />
           <span className="k-timeline__divider" aria-hidden="true" />
           <IconButton
             label="Snapping"

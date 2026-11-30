@@ -644,6 +644,11 @@ export const KERF_IPC = {
     redo: 'kerf:edits:redo',
     history: 'kerf:edits:history',
   },
+  jumpCuts: {
+    detect: 'kerf:jump-cuts:detect',
+    apply: 'kerf:jump-cuts:apply',
+    cancel: 'kerf:jump-cuts:cancel',
+  },
   assets: {
     list: 'kerf:assets:list',
     import: 'kerf:assets:import',
@@ -814,6 +819,7 @@ export interface KerfBridge {
     readonly redo: () => Promise<EditResult | null>;
     readonly history: () => Promise<ProjectHistoryState>;
   };
+  readonly jumpCuts?: import('./jump-cuts').JumpCutBridge;
   readonly assets: {
     readonly list: () => Promise<Asset[]>;
     readonly import: (paths: readonly string[]) => Promise<Asset[]>;
