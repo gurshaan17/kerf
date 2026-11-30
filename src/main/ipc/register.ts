@@ -5,6 +5,11 @@ import {
   planAudioDuckingSchema,
 } from '@kerf/tools';
 import { chatScopeSchema } from '../../shared/chat-scope';
+import {
+  jumpCutApplySchema,
+  jumpCutDetectSchema,
+} from '../../shared/jump-cuts';
+import type { JumpCutService } from '../analysis/jump-cut-service';
 import { noiseReductionRequestSchema } from '../../shared/noise-reduction';
 import { NoiseReductionReviews } from '../audio/noise-reduction-review';
 import type { NoiseReductionService } from '../audio/noise-reduction';
@@ -206,6 +211,7 @@ const MEDIA_EXTENSIONS = [
 ];
 
 export interface ProjectIpcOptions {
+  readonly jumpCuts: JumpCutService;
   readonly noiseReduction: NoiseReductionService;
   readonly screenPolish: ScreenPolishService;
   readonly autoCut: AutoCutService;
@@ -245,6 +251,15 @@ function extensionsForKind(kind: AssetKind): string[] {
 }
 
 export function registerProjectIpc(options: ProjectIpcOptions): () => void {
+  ipcMain.handle(KERF_IPC.jumpCuts.detect, (_event, input: unknown) =>
+    options.jumpCuts.detect(jumpCutDetectSchema.parse(input)),
+  );
+  ipcMain.handle(KERF_IPC.jumpCuts.apply, (_event, input: unknown) =>
+    options.jumpCuts.apply(jumpCutApplySchema.parse(input)),
+  );
+  ipcMain.handle(KERF_IPC.jumpCuts.cancel, (_event, id: unknown) =>
+    options.jumpCuts.cancel(z.uuid().parse(id)),
+  );
   const noiseReviews = new NoiseReductionReviews(
     options.projects,
     options.noiseReduction,
@@ -936,6 +951,7 @@ export function registerProjectIpc(options: ProjectIpcOptions): () => void {
     unsubscribe();
     noiseReviews.dispose();
     for (const channel of [
+      ...Object.values(KERF_IPC.jumpCuts),
       ...Object.values(KERF_IPC.noiseReduction),
       ...Object.values(KERF_IPC.editing),
       ...Object.values(KERF_IPC.audioFinishing),

@@ -2,6 +2,7 @@ import { HighlightService } from './analysis/highlight-service';
 import { AudioFinishingService } from './audio/finishing';
 import { NoiseReductionService } from './audio/noise-reduction';
 import { RoughCutService } from './analysis/rough-cut-service';
+import { JumpCutService } from './analysis/jump-cut-service';
 import { EditingService } from './tools/editing';
 import { app, shell } from 'electron';
 import { join } from 'node:path';
@@ -23,6 +24,7 @@ import { AutoCutService } from './analysis/auto-cut-service';
 import { TtsService } from './tts/service';
 
 export interface KerfServices {
+  readonly jumpCuts: JumpCutService;
   readonly screenPolish: ScreenPolishService;
   readonly noiseReduction: NoiseReductionService;
   readonly autoCut: AutoCutService;
@@ -85,6 +87,7 @@ export function createKerfServices(
         }
       },
     });
+    const jumpCuts = new JumpCutService({ projects, repository, imports });
     const noiseReduction = new NoiseReductionService((id) =>
       repository.folderFor(id),
     );
@@ -179,6 +182,7 @@ export function createKerfServices(
       tools,
     });
     return {
+      jumpCuts,
       screenPolish,
       noiseReduction,
       autoCut,
@@ -195,6 +199,7 @@ export function createKerfServices(
       agent,
       mcp,
       dispose() {
+        jumpCuts.dispose();
         roughCut.dispose();
         screenPolish.dispose();
         autoCut.dispose();

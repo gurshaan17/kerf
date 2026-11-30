@@ -120,6 +120,11 @@ const bridge: KerfBridge = {
     redo: () => invoke<EditResult | null>(KERF_IPC.edits.redo),
     history: () => invoke<ProjectHistoryState>(KERF_IPC.edits.history),
   },
+  jumpCuts: {
+    detect: (input) => invoke(KERF_IPC.jumpCuts.detect, input),
+    apply: (input) => invoke(KERF_IPC.jumpCuts.apply, input),
+    cancel: (id) => invoke(KERF_IPC.jumpCuts.cancel, id),
+  },
   assets: {
     remove: (id) => invoke<ProjectSnapshot | null>(KERF_IPC.assets.remove, id),
     list: () => invoke<Asset[]>(KERF_IPC.assets.list),
