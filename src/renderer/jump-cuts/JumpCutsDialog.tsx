@@ -11,7 +11,7 @@ import type {
   JumpCutZoomDirection,
 } from '@kerf/engine';
 import { easingProgress, formatTimecode } from '@kerf/model';
-import { Button, Dialog, Select } from '@kerf/ui';
+import { Button, Dialog, IconButton, Select } from '@kerf/ui';
 import type { JumpCutReview, JumpCutReviewItem } from '../../shared/jump-cuts';
 import { useStudio } from '../state/StudioProvider';
 
@@ -34,7 +34,7 @@ const VERDICTS: Record<Exclude<JumpCutVerdict, 'jump'>, string> = {
  * Toolbar entry for jump-cut review. It is enabled while the timeline has at
  * least one cut between two pieces of the same source.
  */
-export function JumpCutsControl({ icon }: { icon?: ReactNode }) {
+export function JumpCutsControl({ icon }: { icon: ReactNode }) {
   const sequence = useStudio((state) => state.snapshot?.project.sequence);
   const [open, setOpen] = useState(false);
   const count = useMemo(
@@ -44,19 +44,18 @@ export function JumpCutsControl({ icon }: { icon?: ReactNode }) {
   if (!window.kerf.jumpCuts) return null;
   return (
     <>
-      <Button
+      <IconButton
+        label="Smooth jump cuts"
         size="sm"
-        leadingIcon={icon}
+        icon={icon}
         disabled={count === 0}
-        title={
+        tooltip={
           count === 0
-            ? 'Cut one continuous take into pieces to smooth its jump cuts'
-            : 'Review cuts inside one continuous shot'
+            ? 'Smooth jump cuts: cut one take into pieces first'
+            : 'Smooth jump cuts'
         }
         onClick={() => setOpen(true)}
-      >
-        Smooth jump cuts
-      </Button>
+      />
       {open && <JumpCutsDialog onClose={() => setOpen(false)} />}
     </>
   );

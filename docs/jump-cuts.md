@@ -3,7 +3,8 @@
 A jump cut is a cut between two pieces of one continuous take, such as a
 talking head with a pause or a stumble removed. The background stays put while
 the speaker snaps to a slightly different pose. Choose **Smooth jump cuts** in
-the timeline toolbar to find these cuts and hide them. The button is enabled
+the timeline toolbar (the blend icon next to Auto cut) to find these cuts and
+hide them. The button is enabled
 when the timeline has at least one cut between two pieces of the same source.
 
 ## Detect and review

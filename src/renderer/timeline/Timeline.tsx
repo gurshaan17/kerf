@@ -1042,7 +1042,7 @@ export function Timeline({
           >
             Auto cut
           </Button>
-          <JumpCutsControl icon={<Blend size={13} />} />
+          <JumpCutsControl icon={<Blend size={14} />} />
           <span className="k-timeline__divider" aria-hidden="true" />
           <IconButton
             label="Snapping"
