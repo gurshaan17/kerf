@@ -55,7 +55,7 @@ import type { ExportService } from '../export';
 import { buildOtioTimeline } from '../export/otio';
 import type { JobQueue } from '../jobs';
 import type { McpService } from '../mcp/service';
-import type { MediaImportService } from '../media';
+import type { MediaHealthService, MediaImportService } from '../media';
 import type { ProjectRepository } from '../projects';
 import type { ProjectService } from '../projects';
 import type { RendererBridge } from '../renderer-bridge';
@@ -204,6 +204,10 @@ const compositionSaveSchema = z.object({
   height: z.number().int().min(16).max(16_384).optional(),
   durationFrames: z.number().int().positive().max(100_000).optional(),
 });
+const mediaFixRequestSchema = z.object({
+  assetId: z.string().min(1),
+  cropBars: z.boolean().optional(),
+});
 const MEDIA_EXTENSIONS = [
   ...VIDEO_EXTENSIONS,
   ...AUDIO_EXTENSIONS,
@@ -220,6 +224,7 @@ export interface ProjectIpcOptions {
   readonly repository: ProjectRepository;
   readonly jobs: JobQueue;
   readonly imports: MediaImportService;
+  readonly mediaHealth: MediaHealthService;
   readonly exports: ExportService;
   readonly analysis: AnalysisService;
   readonly agent: AgentService;
@@ -394,6 +399,7 @@ export function registerProjectIpc(options: ProjectIpcOptions): () => void {
     repository,
     jobs,
     imports,
+    mediaHealth,
     exports,
     analysis,
     agent,
@@ -537,6 +543,28 @@ export function registerProjectIpc(options: ProjectIpcOptions): () => void {
 
       return imports.relink(asset.id, sourcePath);
     },
+  );
+
+  const requireProjectAsset = (id: unknown) => {
+    const active = requireActiveProject(projects);
+    const asset = repository.findAsset(z.string().min(1).parse(id));
+    if (!asset || asset.projectId !== active.project.id) {
+      throw new Error('The asset is not part of the open project.');
+    }
+    return asset;
+  };
+  ipcMain.handle(KERF_IPC.assets.checkHealth, (_event, id: unknown) =>
+    mediaHealth.queueCheck(requireProjectAsset(id).id),
+  );
+  ipcMain.handle(KERF_IPC.assets.fix, (_event, request: unknown) => {
+    const parsed = mediaFixRequestSchema.parse(request);
+    return mediaHealth.queueFix({
+      assetId: requireProjectAsset(parsed.assetId).id,
+      cropBars: parsed.cropBars,
+    });
+  });
+  ipcMain.handle(KERF_IPC.assets.restoreOriginal, (_event, id: unknown) =>
+    mediaHealth.restoreOriginal(requireProjectAsset(id).id),
   );
 
   ipcMain.handle(KERF_IPC.analysis.run, (_event, request: unknown) =>

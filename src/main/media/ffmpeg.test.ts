@@ -145,6 +145,33 @@ describe('parseFfprobeOutput', () => {
     });
   });
 
+  it('keeps container timing that the health check reads', () => {
+    const probe = parseFfprobeOutput(SAMPLE_PROBE);
+    expect(probe.formatDurationSeconds).toBe(12.512);
+    expect(probe.videoRates.average).toBeCloseTo(23.976, 3);
+    expect(probe.videoRates.base).toBeNull();
+
+    const recorder = parseFfprobeOutput(
+      JSON.stringify({
+        streams: [
+          {
+            index: 0,
+            codec_type: 'video',
+            codec_name: 'vp8',
+            r_frame_rate: '1000/1',
+            tags: { DURATION: '00:01:02.500000000' },
+          },
+          { index: 1, codec_type: 'audio', codec_name: 'opus' },
+        ],
+        format: { format_name: 'matroska,webm' },
+      }),
+    );
+    expect(recorder.formatDurationSeconds).toBeNull();
+    expect(recorder.videoRates.base).toBe(1000);
+    expect(recorder.streams[0]?.durationSeconds).toBe(62.5);
+    expect(recorder.streams[1]?.durationSeconds).toBeNull();
+  });
+
   it('rejects malformed output', () => {
     expect(() => parseFfprobeOutput('not json')).toThrow(MediaProcessError);
   });

@@ -85,6 +85,7 @@ if (!hasSingleInstanceLock) {
       repository: services.repository,
       jobs: services.jobs,
       imports: services.imports,
+      mediaHealth: services.mediaHealth,
       exports: services.exports,
       analysis: services.analysis,
       agent: services.agent,

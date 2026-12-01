@@ -97,6 +97,15 @@ function makeBridge(snapshot: ProjectSnapshot) {
       pick: vi.fn(async () => []),
       refresh: vi.fn(async () => []),
       relink: vi.fn(async () => null),
+      checkHealth: vi.fn(async () => {
+        throw new Error('not used');
+      }),
+      fix: vi.fn(async () => {
+        throw new Error('not used');
+      }),
+      restoreOriginal: vi.fn(async () => {
+        throw new Error('not used');
+      }),
     },
     jobs: {
       list: vi.fn(async () => []),

@@ -352,6 +352,13 @@ export async function runFfmpeg(
 export interface MediaProbe {
   readonly durationSeconds: number;
   readonly formatName: string | null;
+  /** The container's own duration; null when the file does not record one. */
+  readonly formatDurationSeconds: number | null;
+  /** Frames per second from `avg_frame_rate` and `r_frame_rate`. */
+  readonly videoRates: {
+    readonly average: number | null;
+    readonly base: number | null;
+  };
   readonly streams: MediaStream[];
   readonly hasVideo: boolean;
   readonly hasAudio: boolean;
@@ -371,6 +378,7 @@ interface RawStream {
   readonly sample_rate?: unknown;
   readonly channels?: unknown;
   readonly duration?: unknown;
+  readonly tags?: unknown;
 }
 
 interface RawProbe {
@@ -425,6 +433,37 @@ function parseRate(value: unknown): FrameRate | null {
   return { numerator, denominator };
 }
 
+function rateValue(value: unknown): number | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const match = /^(\d+)\/(\d+)$/.exec(value.trim());
+  if (!match) {
+    return null;
+  }
+  const numerator = Number(match[1]);
+  const denominator = Number(match[2]);
+  return numerator > 0 && denominator > 0 ? numerator / denominator : null;
+}
+
+/** Matroska keeps stream durations in a `DURATION` tag such as `00:01:02.5`. */
+function taggedDuration(tags: unknown): number | null {
+  if (!tags || typeof tags !== 'object') {
+    return null;
+  }
+  const entry = Object.entries(tags).find(
+    ([key]) => key.toUpperCase() === 'DURATION',
+  )?.[1];
+  if (typeof entry !== 'string') {
+    return null;
+  }
+  const match = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/.exec(entry.trim());
+  if (!match) {
+    return null;
+  }
+  return Number(match[1]) * 3_600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
 function streamKind(value: unknown): MediaStream['kind'] | null {
   switch (value) {
     case 'video':
@@ -445,7 +484,7 @@ function parseStream(
   if (!kind) {
     return null;
   }
-  const duration = numeric(raw.duration);
+  const duration = numeric(raw.duration) ?? taggedDuration(raw.tags);
   return {
     index: positiveInteger(raw.index) ?? fallbackIndex,
     kind,
@@ -495,10 +534,22 @@ export function parseFfprobeOutput(output: string): MediaProbe {
 
   const video = streams.find((stream) => stream.kind === 'video') ?? null;
   const audio = streams.find((stream) => stream.kind === 'audio') ?? null;
+  const rawVideo = rawStreams.find(
+    (entry): entry is RawStream =>
+      Boolean(entry) &&
+      typeof entry === 'object' &&
+      (entry as RawStream).codec_type === 'video',
+  );
 
   return {
     durationSeconds,
     formatName: text(format?.format_name),
+    formatDurationSeconds:
+      formatDuration !== null && formatDuration > 0 ? formatDuration : null,
+    videoRates: {
+      average: rateValue(rawVideo?.avg_frame_rate),
+      base: rateValue(rawVideo?.r_frame_rate),
+    },
     streams,
     hasVideo: video !== null,
     hasAudio: audio !== null,

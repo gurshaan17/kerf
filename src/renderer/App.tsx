@@ -53,6 +53,9 @@ export default function App() {
   const importFootage = useStudio((state) => state.importFootage);
   const removeAsset = useStudio((state) => state.removeAsset);
   const relinkAsset = useStudio((state) => state.relinkAsset);
+  const checkAssetHealth = useStudio((state) => state.checkAssetHealth);
+  const fixAsset = useStudio((state) => state.fixAsset);
+  const restoreAssetOriginal = useStudio((state) => state.restoreAssetOriginal);
   const cancelJob = useStudio((state) => state.cancelJob);
   const refreshAssets = useStudio((state) => state.refreshAssets);
   const analyze = useStudio((state) => state.analyze);
@@ -335,6 +338,9 @@ export default function App() {
             error={error}
             onImport={importFootage}
             onRelink={relinkAsset}
+            onCheckHealth={checkAssetHealth}
+            onFixFile={fixAsset}
+            onRestoreOriginal={restoreAssetOriginal}
             onRemove={removeAsset}
             onCancelJob={cancelJob}
             onRefresh={refreshAssets}

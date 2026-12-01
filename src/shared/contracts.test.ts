@@ -52,6 +52,15 @@ const bridge: KerfBridge = {
     pick: async () => [],
     refresh: async () => [],
     relink: async () => null,
+    checkHealth: async () => {
+      throw new Error('not used');
+    },
+    fix: async () => {
+      throw new Error('not used');
+    },
+    restoreOriginal: async () => {
+      throw new Error('not used');
+    },
   },
   jobs: {
     list: async () => [],

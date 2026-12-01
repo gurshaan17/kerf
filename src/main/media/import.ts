@@ -8,6 +8,7 @@ import {
   assetSchema,
   createAsset,
   EMPTY_ASSET_CACHE,
+  EMPTY_MEDIA_HEALTH,
   fileNameFromPath,
 } from '@kerf/model';
 import type { ProjectRepository } from '../projects';
@@ -28,6 +29,23 @@ export interface MediaImportServiceOptions {
   readonly now?: () => number;
   readonly ffmpegPath?: string;
   readonly ffprobePath?: string;
+  /**
+   * Queue a `media.health` job after each audio or video ingest. The handler
+   * lives in `MediaHealthService`, so only turn this on when one is running.
+   */
+  readonly checkHealth?: boolean;
+}
+
+export const MEDIA_HEALTH_JOB = 'media.health';
+
+export interface MediaHealthPayload {
+  readonly assetId: string;
+  readonly contentHash: string | null;
+}
+
+export interface RelinkOptions {
+  /** Path of the file a fixed copy was made from; null clears the link. */
+  readonly originalSourcePath?: string | null;
 }
 
 interface IngestPayload {
@@ -87,6 +105,7 @@ export class MediaImportService {
   private readonly now: () => number;
   private readonly ffmpegPath?: string;
   private readonly ffprobePath?: string;
+  private readonly checkHealth: boolean;
 
   constructor(options: MediaImportServiceOptions) {
     this.repository = options.repository;
@@ -95,6 +114,7 @@ export class MediaImportService {
     this.now = options.now ?? Date.now;
     this.ffmpegPath = options.ffmpegPath;
     this.ffprobePath = options.ffprobePath;
+    this.checkHealth = options.checkHealth ?? false;
     this.jobs.registerHandler('ingest', (payload, context) =>
       this.ingest(payload, context),
     );
@@ -152,7 +172,11 @@ export class MediaImportService {
     return refreshed;
   }
 
-  async relink(assetId: string, sourcePath: string): Promise<Asset> {
+  async relink(
+    assetId: string,
+    sourcePath: string,
+    options: RelinkOptions = {},
+  ): Promise<Asset> {
     const asset = this.repository.findAsset(assetId);
     if (!asset) {
       throw new Error('The asset was not found.');
@@ -179,6 +203,8 @@ export class MediaImportService {
       status: 'queued',
       error: null,
       cache: { ...EMPTY_ASSET_CACHE },
+      health: { ...EMPTY_MEDIA_HEALTH },
+      originalSourcePath: options.originalSourcePath ?? null,
     });
     this.jobs.enqueue({
       projectId: asset.projectId,
@@ -264,6 +290,7 @@ export class MediaImportService {
           status: 'queued',
           error: null,
           cache: { ...EMPTY_ASSET_CACHE },
+          health: { ...EMPTY_MEDIA_HEALTH },
           updatedAt: this.now(),
         });
       } else {
@@ -377,11 +404,25 @@ export class MediaImportService {
         context.update(0.96, 'waveform');
       }
 
+      const queueHealth = this.checkHealth && current.kind !== 'image';
       current = this.save(current, {
         status: 'ready',
         cache: nextCache,
         error: null,
+        health: queueHealth
+          ? { ...EMPTY_MEDIA_HEALTH, status: 'checking' }
+          : current.health,
       });
+      if (queueHealth) {
+        this.jobs.enqueue({
+          projectId: current.projectId,
+          kind: MEDIA_HEALTH_JOB,
+          payload: {
+            assetId: current.id,
+            contentHash: current.contentHash,
+          } satisfies MediaHealthPayload,
+        });
+      }
       context.update(1, 'done');
       this.notify(current.projectId);
     } catch (error) {

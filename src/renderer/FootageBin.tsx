@@ -17,8 +17,11 @@ import {
   ScanLine,
   Search,
   Settings2,
+  ShieldCheck,
   Sparkles,
+  Undo2,
   Unplug,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { Asset, AssetStatus } from '@kerf/model';
@@ -35,6 +38,12 @@ export interface FootageBinProps {
   readonly error: string | null;
   readonly onImport: () => Promise<void>;
   readonly onRelink: (assetId: string) => Promise<void>;
+  readonly onCheckHealth: (assetId: string) => Promise<void>;
+  readonly onFixFile: (
+    assetId: string,
+    options: { cropBars: boolean },
+  ) => Promise<void>;
+  readonly onRestoreOriginal: (assetId: string) => Promise<void>;
   readonly onRemove: (assetId: string) => Promise<void>;
   readonly onCancelJob: (jobId: string) => Promise<void>;
   readonly onRefresh: () => Promise<void>;
@@ -146,6 +155,187 @@ function StatusChip({ status }: { status: AssetStatus }) {
   );
 }
 
+function healthTone(asset: Asset): 'problem' | 'warning' | null {
+  const issues = asset.health.issues;
+  if (issues.some((issue) => issue.severity === 'problem')) {
+    return 'problem';
+  }
+  return issues.length > 0 ? 'warning' : null;
+}
+
+function HealthBadge({ asset }: { asset: Asset }) {
+  const tone = healthTone(asset);
+  if (!tone) {
+    return null;
+  }
+  const count = asset.health.issues.length;
+  const label = `${count} media ${count === 1 ? 'warning' : 'warnings'}`;
+  return (
+    <span
+      className={cn(
+        'absolute top-1 right-1 inline-flex h-5 items-center gap-0.5 rounded-xs border px-1 font-mono text-[8px] backdrop-blur-sm',
+        tone === 'problem'
+          ? 'border-danger/40 bg-danger/20 text-danger'
+          : 'border-warn/40 bg-warn/20 text-warn',
+      )}
+      title={asset.health.issues.map((issue) => issue.message).join('\n')}
+      aria-label={label}
+      data-testid="media-health-badge"
+    >
+      <AlertTriangle size={10} aria-hidden="true" />
+      {count}
+    </span>
+  );
+}
+
+interface MediaHealthSectionProps {
+  readonly asset: Asset;
+  readonly busy: boolean;
+  readonly fixing: boolean;
+  readonly onCheckHealth: (assetId: string) => Promise<void>;
+  readonly onFixFile: (
+    assetId: string,
+    options: { cropBars: boolean },
+  ) => Promise<void>;
+  readonly onRestoreOriginal: (assetId: string) => Promise<void>;
+}
+
+function MediaHealthSection({
+  asset,
+  busy,
+  fixing,
+  onCheckHealth,
+  onFixFile,
+  onRestoreOriginal,
+}: MediaHealthSectionProps) {
+  const [cropBars, setCropBars] = useState(true);
+  if (asset.kind !== 'video' && asset.kind !== 'audio') {
+    return null;
+  }
+  const { health } = asset;
+  const fixable = health.issues.some((issue) => issue.fixable);
+  const ready = asset.status === 'ready';
+
+  return (
+    <section
+      className="mt-2.5 rounded-xs border border-line bg-surface-0/60 px-2 py-1.5"
+      aria-label="Media health"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-mono text-[8px] tracking-[0.04em] text-ink-faint uppercase">
+          Media health
+        </p>
+        {health.status === 'checking' ? (
+          <span className="inline-flex items-center gap-1 font-mono text-[8px] text-ink-faint uppercase">
+            <Loader2 size={9} className="animate-spin" aria-hidden="true" />
+            Checking
+          </span>
+        ) : health.status === 'checked' && health.issues.length === 0 ? (
+          <span className="inline-flex items-center gap-1 font-mono text-[8px] text-ok uppercase">
+            <ShieldCheck size={10} aria-hidden="true" />
+            No problems found
+          </span>
+        ) : null}
+      </div>
+
+      {health.status === 'failed' ? (
+        <p className="mt-1 text-[9px] leading-snug text-danger">
+          The check did not finish: {health.error ?? 'unknown error'}
+        </p>
+      ) : null}
+
+      {health.issues.length > 0 ? (
+        <ul className="mt-1 space-y-1" data-testid="media-health-issues">
+          {health.issues.map((issue) => (
+            <li
+              key={issue.code}
+              data-code={issue.code}
+              className={cn(
+                'flex items-start gap-1.5 text-[9px] leading-snug',
+                issue.severity === 'problem' ? 'text-danger' : 'text-warn',
+              )}
+            >
+              <AlertTriangle size={10} className="mt-px shrink-0" />
+              <span>{issue.message}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {asset.originalSourcePath ? (
+        <p
+          className="mt-1 overflow-hidden text-[9px] text-ellipsis whitespace-nowrap text-ink-muted"
+          title={asset.originalSourcePath}
+        >
+          Fixed copy of {asset.originalSourcePath.split(/[\\/]/).pop()}
+        </p>
+      ) : null}
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {fixable ? (
+          <Button
+            variant="primary"
+            size="sm"
+            leadingIcon={
+              fixing ? (
+                <Loader2 size={11} className="animate-spin" />
+              ) : (
+                <Wrench size={11} />
+              )
+            }
+            disabled={busy || fixing || !ready}
+            onClick={() =>
+              void onFixFile(asset.id, {
+                cropBars: cropBars && health.crop !== null,
+              })
+            }
+          >
+            {fixing ? 'Fixing…' : 'Fix file'}
+          </Button>
+        ) : null}
+        {fixable && health.crop ? (
+          <label className="inline-flex items-center gap-1 text-[9px] text-ink-muted">
+            <input
+              type="checkbox"
+              checked={cropBars}
+              onChange={(event) => setCropBars(event.target.checked)}
+            />
+            Crop black bars
+          </label>
+        ) : null}
+        {health.status === 'unchecked' || health.status === 'failed' ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={<ShieldCheck size={11} />}
+            disabled={busy || !ready}
+            onClick={() => void onCheckHealth(asset.id)}
+          >
+            {health.status === 'failed' ? 'Check again' : 'Check media'}
+          </Button>
+        ) : null}
+        {asset.originalSourcePath ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={<Undo2 size={11} />}
+            disabled={busy || fixing}
+            onClick={() => void onRestoreOriginal(asset.id)}
+          >
+            Restore original
+          </Button>
+        ) : null}
+      </div>
+      {fixable ? (
+        <p className="mt-1 text-[8px] leading-relaxed text-ink-faint">
+          Fix writes an H.264/AAC copy at a constant frame rate into the project
+          and keeps a link to the original file.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function AssetPreview({ asset }: { asset: Asset }) {
   const source =
     asset.kind === 'audio'
@@ -200,6 +390,9 @@ export function FootageBin({
   error,
   onImport,
   onRelink,
+  onCheckHealth,
+  onFixFile,
+  onRestoreOriginal,
   onRemove,
   onCancelJob,
   onRefresh,
@@ -381,8 +574,11 @@ export function FootageBin({
             />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[10px] font-medium text-ink">
-                Importing {pendingJobs.length}{' '}
-                {pendingJobs.length === 1 ? 'item' : 'items'}
+                {activeJob.kind === 'media.fix'
+                  ? 'Fixing file'
+                  : activeJob.kind === 'media.health'
+                    ? 'Checking media'
+                    : `Importing ${pendingJobs.length} ${pendingJobs.length === 1 ? 'item' : 'items'}`}
               </p>
               <p className="font-mono text-[9px] tracking-[0.02em] text-ink-faint">
                 {activeJob.stage || 'starting'} ·{' '}
@@ -484,6 +680,7 @@ export function FootageBin({
                     <span className="absolute top-1 left-1 grid size-5 place-items-center rounded-xs bg-surface-0/80 text-ink-muted backdrop-blur-sm">
                       <KindIcon kind={asset.kind} size={11} />
                     </span>
+                    <HealthBadge asset={asset} />
                     <span className="absolute right-1 bottom-1 rounded-xs bg-surface-0/85 px-1 font-mono text-[8px] text-ink-muted">
                       {formatDuration(asset.durationSeconds)}
                     </span>
@@ -583,6 +780,21 @@ export function FootageBin({
           >
             {selected.sourcePath}
           </p>
+
+          <MediaHealthSection
+            key={selected.id}
+            asset={selected}
+            busy={busy}
+            fixing={jobs.some(
+              (job) =>
+                job.kind === 'media.fix' &&
+                job.targetId === selected.id &&
+                (job.status === 'queued' || job.status === 'running'),
+            )}
+            onCheckHealth={onCheckHealth}
+            onFixFile={onFixFile}
+            onRestoreOriginal={onRestoreOriginal}
+          />
 
           {selected.status === 'missing' ? (
             <p className="mt-2 text-[9px] leading-relaxed text-ink-muted">

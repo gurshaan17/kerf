@@ -56,6 +56,81 @@ export const assetCacheSchema = z
   })
   .default(EMPTY_ASSET_CACHE);
 
+export const mediaHealthIssueCodeSchema = z.enum([
+  'black-video',
+  'frozen-video',
+  'silent-audio',
+  'quiet-audio',
+  'one-sided-audio',
+  'letterbox',
+  'pillarbox',
+  'variable-frame-rate',
+  'unsupported-codec',
+  'missing-index',
+  'damaged-file',
+]);
+export type MediaHealthIssueCode = z.infer<typeof mediaHealthIssueCodeSchema>;
+
+export const mediaHealthIssueSchema = z.object({
+  code: mediaHealthIssueCodeSchema,
+  /** `problem` affects editing or export; `warning` is worth a look. */
+  severity: z.enum(['warning', 'problem']),
+  message: z.string().min(1),
+  /** True when "Fix file" can repair this issue. */
+  fixable: z.boolean().default(false),
+});
+export type MediaHealthIssue = z.infer<typeof mediaHealthIssueSchema>;
+
+export const mediaCropSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+});
+export type MediaCrop = z.infer<typeof mediaCropSchema>;
+
+export const mediaHealthStatusSchema = z.enum([
+  'unchecked',
+  'checking',
+  'checked',
+  'failed',
+]);
+export type MediaHealthStatus = z.infer<typeof mediaHealthStatusSchema>;
+
+export interface MediaHealth {
+  status: MediaHealthStatus;
+  checkedAt: number | null;
+  issues: MediaHealthIssue[];
+  /** The picture area inside letterbox or pillarbox bars, when found. */
+  crop: MediaCrop | null;
+  /** The stereo channel that carries the sound when the other is silent. */
+  soundChannel: 0 | 1 | null;
+  error: string | null;
+}
+
+export const EMPTY_MEDIA_HEALTH: MediaHealth = {
+  status: 'unchecked',
+  checkedAt: null,
+  issues: [],
+  crop: null,
+  soundChannel: null,
+  error: null,
+};
+
+export const mediaHealthSchema = z
+  .object({
+    status: mediaHealthStatusSchema.default('unchecked'),
+    checkedAt: z.number().int().nonnegative().nullable().default(null),
+    issues: z.array(mediaHealthIssueSchema).default([]),
+    crop: mediaCropSchema.nullable().default(null),
+    soundChannel: z
+      .union([z.literal(0), z.literal(1)])
+      .nullable()
+      .default(null),
+    error: z.string().nullable().default(null),
+  })
+  .default(EMPTY_MEDIA_HEALTH);
+
 export const assetSchema = z.object({
   id: idSchema('asset'),
   projectId: idSchema('project'),
@@ -75,6 +150,9 @@ export const assetSchema = z.object({
   hasAudio: z.boolean().default(false),
   streams: z.array(mediaStreamSchema).default([]),
   cache: assetCacheSchema,
+  health: mediaHealthSchema,
+  /** The file this asset was re-encoded from by "Fix file", if any. */
+  originalSourcePath: z.string().min(1).nullable().default(null),
   transcriptId: idSchema('transcript').nullable().default(null),
   error: z.string().nullable().default(null),
   importedAt: z.number().int().nonnegative(),

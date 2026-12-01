@@ -11,7 +11,7 @@ import { openDatabase } from './db';
 import { JobQueue } from './jobs';
 import { ExportService } from './export';
 import { electronSecrets } from './security/secrets';
-import { MediaImportService } from './media';
+import { MediaHealthService, MediaImportService } from './media';
 import { ProjectRepository, ProjectService } from './projects';
 import { AnalysisService } from './analysis/service';
 import { AgentService } from './agent/service';
@@ -34,6 +34,7 @@ export interface KerfServices {
   readonly projects: ProjectService;
   readonly jobs: JobQueue;
   readonly imports: MediaImportService;
+  readonly mediaHealth: MediaHealthService;
   readonly exports: ExportService;
   readonly analysis: AnalysisService;
   readonly renderer: RendererBridge;
@@ -78,14 +79,22 @@ export function createKerfServices(
       repository,
       jobs: (projectId) => jobs.list(projectId),
     });
+    const reloadAssets = (projectId: string) => {
+      if (projects.current()?.project.id === projectId) {
+        projects.reloadAssets();
+      }
+    };
     const imports = new MediaImportService({
       repository,
       jobs,
-      onAssetsChanged: (projectId) => {
-        if (projects.current()?.project.id === projectId) {
-          projects.reloadAssets();
-        }
-      },
+      checkHealth: true,
+      onAssetsChanged: reloadAssets,
+    });
+    const mediaHealth = new MediaHealthService({
+      repository,
+      jobs,
+      imports,
+      onAssetsChanged: reloadAssets,
     });
     const jumpCuts = new JumpCutService({ projects, repository, imports });
     const noiseReduction = new NoiseReductionService((id) =>
@@ -192,6 +201,7 @@ export function createKerfServices(
       projects,
       jobs,
       imports,
+      mediaHealth,
       exports: exportService,
       analysis,
       renderer,

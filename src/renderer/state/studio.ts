@@ -92,6 +92,9 @@ export interface StudioState {
   revealProject: (id: string) => void;
   importFootage: () => Promise<void>;
   relinkAsset: (assetId: string) => Promise<void>;
+  checkAssetHealth: (assetId: string) => Promise<void>;
+  fixAsset: (assetId: string, options: { cropBars: boolean }) => Promise<void>;
+  restoreAssetOriginal: (assetId: string) => Promise<void>;
   removeAsset: (assetId: string) => Promise<void>;
   refreshAssets: () => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
@@ -752,6 +755,45 @@ export function createStudioStore(bridge: KerfBridge) {
           }
         } catch (cause) {
           fail(cause, 'Could not relink the media');
+        } finally {
+          set({ busy: false });
+        }
+      },
+
+      async checkAssetHealth(assetId) {
+        try {
+          await bridge.assets.checkHealth(assetId);
+        } catch (cause) {
+          fail(cause, 'Could not check the media');
+        }
+      },
+
+      async fixAsset(assetId, options) {
+        try {
+          await bridge.assets.fix({ assetId, cropBars: options.cropBars });
+          pushToast({
+            title: 'Fixing file',
+            description:
+              'Kerf is writing an editing-friendly copy. The original stays on disk.',
+            tone: 'success',
+          });
+        } catch (cause) {
+          fail(cause, 'Could not fix the file');
+        }
+      },
+
+      async restoreAssetOriginal(assetId) {
+        set({ busy: true, error: null });
+        try {
+          const restored = await bridge.assets.restoreOriginal(assetId);
+          setSnapshot(await bridge.projects.active());
+          pushToast({
+            title: 'Original restored',
+            description: restored.name,
+            tone: 'success',
+          });
+        } catch (cause) {
+          fail(cause, 'Could not restore the original');
         } finally {
           set({ busy: false });
         }

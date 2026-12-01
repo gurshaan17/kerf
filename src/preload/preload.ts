@@ -133,6 +133,9 @@ const bridge: KerfBridge = {
     refresh: () => invoke<Asset[]>(KERF_IPC.assets.refresh),
     relink: (id, path) =>
       invoke<Asset | null>(KERF_IPC.assets.relink, id, path),
+    checkHealth: (id) => invoke<JobSummary>(KERF_IPC.assets.checkHealth, id),
+    fix: (request) => invoke<JobSummary>(KERF_IPC.assets.fix, request),
+    restoreOriginal: (id) => invoke<Asset>(KERF_IPC.assets.restoreOriginal, id),
   },
   jobs: {
     list: (projectId) => invoke<JobSummary[]>(KERF_IPC.jobs.list, projectId),

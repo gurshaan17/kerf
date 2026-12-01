@@ -88,6 +88,12 @@ export interface JobSummary {
   readonly finishedAt: number | null;
 }
 
+export interface MediaFixRequest {
+  readonly assetId: string;
+  /** Crop away letterbox or pillarbox bars found by the health check. */
+  readonly cropBars?: boolean;
+}
+
 export interface HistorySummary {
   readonly label: string;
   readonly actor: Actor;
@@ -656,6 +662,9 @@ export const KERF_IPC = {
     relink: 'kerf:assets:relink',
     remove: 'kerf:assets:remove',
     refresh: 'kerf:assets:refresh',
+    checkHealth: 'kerf:assets:check-health',
+    fix: 'kerf:assets:fix',
+    restoreOriginal: 'kerf:assets:restore-original',
   },
   jobs: {
     list: 'kerf:jobs:list',
@@ -827,6 +836,12 @@ export interface KerfBridge {
     readonly refresh: () => Promise<Asset[]>;
     readonly relink: (id: string, path?: string) => Promise<Asset | null>;
     readonly remove: (id: string) => Promise<ProjectSnapshot | null>;
+    /** Queues a media health check for a ready audio or video asset. */
+    readonly checkHealth: (id: string) => Promise<JobSummary>;
+    /** Queues a re-encode into an editing-friendly copy of the source. */
+    readonly fix: (request: MediaFixRequest) => Promise<JobSummary>;
+    /** Points a fixed asset back at the file it was made from. */
+    readonly restoreOriginal: (id: string) => Promise<Asset>;
   };
   readonly jobs: {
     readonly list: (projectId?: string) => Promise<JobSummary[]>;
