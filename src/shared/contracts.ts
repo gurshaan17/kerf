@@ -410,11 +410,8 @@ export interface ChatToolActivity {
   readonly durationMs?: number;
 }
 
-export interface ChatAssetMention {
-  readonly assetId: string;
-  readonly start: number;
-  readonly end: number;
-}
+export type { ChatMention } from './chat-mentions';
+type ChatMention = import('./chat-mentions').ChatMention;
 
 export interface ChatContinuation {
   readonly requestId: string;
@@ -427,7 +424,7 @@ export interface ChatContinuation {
 export interface ChatSendRequest {
   readonly scope?: import('./chat-scope').ChatScope;
   readonly continuation?: ChatContinuation;
-  readonly mentions?: readonly ChatAssetMention[];
+  readonly mentions?: readonly ChatMention[];
   readonly message: string;
 }
 
@@ -515,7 +512,7 @@ export type ChatEvent =
   | {
       readonly type: 'chat.started';
       readonly scope?: import('./chat-scope').ChatScope;
-      readonly mentions?: readonly ChatAssetMention[];
+      readonly mentions?: readonly ChatMention[];
       readonly turnId: string;
       readonly sessionId: string;
       readonly message: string;
@@ -939,7 +936,7 @@ export type ChatTurnStatus = 'streaming' | 'done' | 'aborted' | 'error';
 
 export interface ChatTurn {
   readonly scope?: import('./chat-scope').ChatScope;
-  readonly mentions?: readonly ChatAssetMention[];
+  readonly mentions?: readonly ChatMention[];
   readonly id: string;
   readonly message: string;
   readonly text: string;

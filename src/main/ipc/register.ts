@@ -4,6 +4,7 @@ import {
   planAudioGainSchema,
   planAudioDuckingSchema,
 } from '@kerf/tools';
+import { chatMentionSchema } from '../../shared/chat-mentions';
 import { chatScopeSchema } from '../../shared/chat-scope';
 import {
   jumpCutApplySchema,
@@ -153,16 +154,7 @@ const chatSendSchema = z.object({
       action: z.enum(['continue', 'reanalyze']),
     })
     .optional(),
-  mentions: z
-    .array(
-      z.object({
-        assetId: idSchema('asset'),
-        start: z.number().int().nonnegative(),
-        end: z.number().int().positive(),
-      }),
-    )
-    .max(50)
-    .optional(),
+  mentions: z.array(chatMentionSchema).max(50).optional(),
   message: z.string().min(1).max(8_000),
 });
 const mcpSettingsSchema = z

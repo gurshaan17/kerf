@@ -396,7 +396,7 @@ and the submission lock. These fixtures do not evaluate editorial judgment.
 ### Chat drafting, scrolling and submitted scope
 
 The studio store keeps drafts in memory by project and conversation, including
-text, source mentions and any explicit scope choice. A new-chat draft moves to
+text, typed mentions and any explicit scope choice. A new-chat draft moves to
 its real conversation ID on `chat.started`. Streaming, completion, cancellation
 and panel unmounting preserve the draft; switching chats restores that chat's
 own draft. The composer remains editable while busy. Send stays disabled and
@@ -414,6 +414,24 @@ on the turn and linked editing-job origin. Later timeline selection changes do
 not change that scope. Empty, missing or explicitly stale targets require a
 scope correction; removing the last target never silently grants project scope.
 Existing conversations without scope retain project scope for compatibility.
+
+### Chat mentions
+
+Typing `@` in the composer opens a picker over clips, tracks, markers, scenes,
+transcript segments, sources and timestamps (`@01:23`, `@1:02:03`, `@12.5`,
+or `@HH:MM:SS:FF`). A pick inserts the label as text and records a typed
+mention (`src/shared/chat-mentions.ts`) with its character span, the target's
+ID and a fingerprint of the target at pick time. Tagged clips and sources join
+the edit scope.
+
+The renderer and main process share one resolver. When a tagged item is deleted
+or its fingerprint no longer matches, its chip is marked stale and Send is
+disabled; the main process rejects the same turn if one slips through. The model
+receives a JSON block of resolved IDs (clip, track, marker, scene, transcript
+segment, asset IDs and frames), never the label alone. Earlier turns are
+re-resolved on each request, so a reference that has gone stale reaches the
+model as `stale: "deleted" | "changed"` without IDs. Conversations saved before
+typed mentions stored `{ assetId, start, end }`; those load as source mentions.
 
 The main process previews ordinary engine commands without mutating the live
 project before a scoped edit commits. It rejects changes to unrelated clips,

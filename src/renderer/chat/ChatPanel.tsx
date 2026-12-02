@@ -11,12 +11,18 @@ import { useChatScroll } from './use-chat-scroll';
 import type { ChatScope } from '../../shared/chat-scope';
 import { isChatAdviceRequest } from '../../shared/chat-advice';
 import { formatTimecode } from '@kerf/model';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import { mentionQuery, updateMentions } from './mentions';
 import {
+  AtSign,
+  Bookmark,
   Check,
+  Clock,
   Film,
+  Layers,
+  Quote,
+  Scissors,
   History,
   Plus,
   ChevronDown,
@@ -29,10 +35,16 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type {
-  ChatAssetMention,
-  ChatToolActivity,
-} from '../../shared/contracts';
+import type { ChatMention, ChatToolActivity } from '../../shared/contracts';
+import {
+  MENTION_GROUPS,
+  mentionFor,
+  mentionKey,
+  mentionOptions,
+  mentionState,
+  staleMentionError,
+} from './mention-options';
+import type { MentionOption } from './mention-options';
 import { Button, IconButton } from '@kerf/ui';
 import { useStudio, useStudioStoreApi } from '../state/StudioProvider';
 
@@ -61,6 +73,26 @@ function statusIcon(tool: ChatToolActivity) {
     return <X size={11} className="text-danger" />;
   }
   return <Check size={11} className="text-ok" />;
+}
+
+const MENTION_ICONS = {
+  asset: Film,
+  clip: Scissors,
+  track: Layers,
+  marker: Bookmark,
+  scene: Film,
+  transcript: Quote,
+  time: Clock,
+} as const;
+function MentionIcon({
+  kind,
+  className,
+}: {
+  readonly kind: ChatMention['kind'];
+  readonly className?: string;
+}) {
+  const Icon = MENTION_ICONS[kind] ?? AtSign;
+  return <Icon size={11} className={className} aria-hidden="true" />;
 }
 
 function ToolCard({ tool }: { readonly tool: ChatToolActivity }) {
@@ -228,10 +260,11 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
   const input = draft.text;
   const mentions = draft.mentions;
   const setInput = (text: string) => setDraft(draftKey, { text });
-  const setMentions = (tags: readonly ChatAssetMention[]) =>
+  const setMentions = (tags: readonly ChatMention[]) =>
     setDraft(draftKey, { mentions: tags });
   const scope = composerScope(snapshot, selectedIds, draft.scope, mentions);
-  const scopeIssue = scopeError(scope, snapshot);
+  const scopeIssue =
+    staleMentionError(snapshot, mentions) ?? scopeError(scope, snapshot);
   const { reviews, error: reviewError } = useEditingReviews();
   const [reviewJobId, setReviewJobId] = useState<string | null>(null);
   const starters = chatStarters(
@@ -246,19 +279,25 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
   );
   const [caret, setCaret] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
-  const [selectedVideo, setSelectedVideo] = useState(0);
+  const [selectedOption, setSelectedOption] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editStart = useRef<number | null>(null);
+  const pendingCaret = useRef<number | null>(null);
+  // Restore the caret in the same commit as the inserted tag, so keys typed
+  // straight after picking land after it.
+  useLayoutEffect(() => {
+    const position = pendingCaret.current;
+    if (position === null || !inputRef.current) return;
+    pendingCaret.current = null;
+    inputRef.current.focus();
+    inputRef.current.setSelectionRange(position, position);
+  }, [input]);
   const query = mentionDismissed ? null : mentionQuery(input, caret);
-  const videos = (snapshot?.assets ?? []).filter(
-    (asset) => asset.kind === 'video',
+  const matches = query ? mentionOptions(snapshot, query.query) : [];
+  const activeOption = Math.min(
+    selectedOption,
+    Math.max(0, matches.length - 1),
   );
-  const matches = query
-    ? videos.filter((asset) =>
-        asset.name.toLowerCase().includes(query.query.toLowerCase()),
-      )
-    : [];
-  const activeVideo = Math.min(selectedVideo, Math.max(0, matches.length - 1));
   const pickerOpen =
     query !== null &&
     !mentions.some(
@@ -273,13 +312,13 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
 
   useEffect(() => {
     document
-      .getElementById(`chat-video-option-${activeVideo}`)
+      .getElementById(`chat-mention-option-${activeOption}`)
       ?.scrollIntoView({ block: 'nearest' });
-  }, [activeVideo]);
+  }, [activeOption]);
 
-  const pickVideo = (asset: (typeof videos)[number]) => {
-    if (!query) return;
-    const token = `@${asset.name}`;
+  const pickOption = (option: MentionOption) => {
+    if (!query || !snapshot) return;
+    const token = `@${option.label}`;
     const next =
       input.slice(0, query.start) + token + ' ' + input.slice(query.end);
     const shifted = updateMentions(input, next, mentions, {
@@ -289,21 +328,14 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
     setMentions(
       [
         ...shifted,
-        {
-          assetId: asset.id,
-          start: query.start,
-          end: query.start + token.length,
-        },
+        mentionFor(snapshot, option, query.start, query.start + token.length),
       ].sort((a, b) => a.start - b.start),
     );
     setInput(next);
     const position = query.start + token.length + 1;
     setCaret(position);
     setMentionDismissed(true);
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(position, position);
-    });
+    pendingCaret.current = position;
   };
   const busy = activeTurnId !== null || sending;
 
@@ -315,10 +347,16 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
 
   const send = async (
     value: string,
-    tags: readonly ChatAssetMention[] = [],
+    tags: readonly ChatMention[] = [],
     submittedScope: ChatScope = scope,
   ) => {
-    if (!value.trim() || busy || scopeError(submittedScope, snapshot)) return;
+    if (
+      !value.trim() ||
+      busy ||
+      staleMentionError(snapshot, tags) ||
+      scopeError(submittedScope, snapshot)
+    )
+      return;
     jump();
     const ok = await sendChat(value, tags, undefined, submittedScope);
     if (!ok) {
@@ -491,6 +529,41 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
                         Scope: {scopeLabel(turn.scope)}
                       </p>
                     )}
+                    {turn.mentions?.length ? (
+                      <ul
+                        className="mt-1 flex flex-wrap gap-1"
+                        aria-label="Submitted tags"
+                      >
+                        {turn.mentions.map((mention) => {
+                          const state = mentionState(snapshot, mention);
+                          const text = turn.message.slice(
+                            mention.start + 1,
+                            mention.end,
+                          );
+                          return (
+                            <li
+                              key={mentionKey(mention)}
+                              data-stale={state === 'ok' ? undefined : state}
+                              title={
+                                state === 'ok'
+                                  ? MENTION_GROUPS[mention.kind]
+                                  : state === 'missing'
+                                    ? 'Stale: this item was deleted'
+                                    : 'Stale: this item changed since this message'
+                              }
+                              className={`flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 text-[10px] ${state === 'ok' ? 'text-ink-muted' : 'text-danger'}`}
+                            >
+                              <MentionIcon
+                                kind={mention.kind}
+                                className="shrink-0"
+                              />
+                              <span className="truncate">{text}</span>
+                              {state === 'ok' ? null : <span>· stale</span>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
                   </div>
 
                   {!isChatAdviceRequest(turn.message) && (
@@ -647,45 +720,54 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
         />
         {pickerOpen ? (
           <div
-            className="max-h-48 overflow-auto rounded-sm border border-line bg-surface-0"
-            id="chat-video-options"
+            className="max-h-56 overflow-auto rounded-sm border border-line bg-surface-0"
+            id="chat-mention-options"
             role="listbox"
-            aria-label="Source videos"
+            aria-label="Mention suggestions"
           >
             <p className="px-2.5 py-2 text-[10px] text-ink-muted">
-              Tag a source video
+              Tag a clip, track, marker, scene, line, time or source
             </p>
             {matches.length === 0 ? (
               <p className="px-2.5 pb-2 text-[11px] text-ink-muted">
-                {videos.length
-                  ? 'No matching videos.'
-                  : 'Import a video to tag it here.'}
+                {snapshot
+                  ? 'Nothing matches. Type a time like 01:23 to tag a moment.'
+                  : 'Open a project to tag items.'}
               </p>
             ) : (
-              matches.map((asset, index) => (
-                <button
-                  key={asset.id}
-                  id={`chat-video-option-${index}`}
-                  type="button"
-                  role="option"
-                  aria-selected={index === activeVideo}
-                  tabIndex={-1}
-                  className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-[11px] text-ink hover:bg-surface-2 ${index === activeVideo ? 'bg-surface-2' : ''}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => pickVideo(asset)}
-                >
-                  <Film
-                    size={13}
-                    className="shrink-0 text-ink-muted"
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{asset.name}</span>
-                    <span className="block truncate text-[9px] text-ink-muted">
-                      {asset.id}
+              matches.map((option, index) => (
+                <div key={option.key} role="presentation">
+                  {option.target.kind !== matches[index - 1]?.target.kind ? (
+                    <p
+                      role="presentation"
+                      className="px-2.5 pt-1.5 pb-0.5 font-mono text-[9px] tracking-[0.12em] text-ink-faint uppercase"
+                    >
+                      {MENTION_GROUPS[option.target.kind]}
+                    </p>
+                  ) : null}
+                  <button
+                    id={`chat-mention-option-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeOption}
+                    aria-label={`${MENTION_GROUPS[option.target.kind]}: ${option.label}`}
+                    tabIndex={-1}
+                    className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px] text-ink hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent ${index === activeOption ? 'bg-surface-2' : ''}`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickOption(option)}
+                  >
+                    <MentionIcon
+                      kind={option.target.kind}
+                      className="shrink-0 text-ink-muted"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{option.label}</span>
+                      <span className="block truncate text-[9px] text-ink-muted">
+                        {option.detail}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                </div>
               ))
             )}
           </div>
@@ -693,10 +775,10 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
         <textarea
           ref={inputRef}
           aria-autocomplete="list"
-          aria-controls={pickerOpen ? 'chat-video-options' : undefined}
+          aria-controls={pickerOpen ? 'chat-mention-options' : undefined}
           aria-activedescendant={
             pickerOpen && matches.length
-              ? `chat-video-option-${activeVideo}`
+              ? `chat-mention-option-${activeOption}`
               : undefined
           }
           value={input}
@@ -733,7 +815,7 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
             setInput(value);
             setCaret(event.target.selectionStart);
             setMentionDismissed(false);
-            setSelectedVideo(0);
+            setSelectedOption(0);
           }}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onBlur={() => setMentionDismissed(true)}
@@ -748,8 +830,8 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
               }
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
-                setSelectedVideo(
-                  (activeVideo +
+                setSelectedOption(
+                  (activeOption +
                     (event.key === 'ArrowDown' ? 1 : -1) +
                     Math.max(1, matches.length)) %
                     Math.max(1, matches.length),
@@ -761,7 +843,7 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
                 (event.key === 'Tab' && matches.length)
               ) {
                 event.preventDefault();
-                if (matches[activeVideo]) pickVideo(matches[activeVideo]);
+                if (matches[activeOption]) pickOption(matches[activeOption]);
                 return;
               }
             }
@@ -772,45 +854,60 @@ export function ChatPanel({ settingsOpen, onOpenSettings }: ChatPanelProps) {
           }}
           rows={3}
           className="min-h-[64px] w-full resize-none rounded-sm border border-line bg-surface-0 px-2.5 py-2 text-[11px] leading-relaxed text-ink transition-[border-color,box-shadow] placeholder:text-ink-faint hover:border-line-strong focus:border-accent-dim focus:ring-[3px] focus:ring-accent/15 focus:outline-none"
-          placeholder="Describe an edit, or @ tag a video…"
+          placeholder="Describe an edit, or @ tag a clip, time or scene…"
           aria-label="Message the assistant"
           aria-describedby={scopeIssue ? 'chat-scope-error' : undefined}
         />
         {mentions.length ? (
-          <div className="flex flex-wrap gap-1" aria-label="Tagged videos">
-            {mentions.map((mention) => (
-              <button
-                key={`${mention.assetId}-${mention.start}`}
-                type="button"
-                className="flex min-w-0 max-w-full items-center gap-1 rounded-sm border border-accent/20 bg-accent/10 px-1.5 py-1 text-[10px] text-ink hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
-                title={mention.assetId}
-                aria-label={`Remove tag ${input.slice(mention.start + 1, mention.end)}`}
-                onClick={() => {
-                  const next =
-                    input.slice(0, mention.start) + input.slice(mention.end);
-                  setMentions(
-                    updateMentions(input, next, mentions, {
-                      start: mention.start,
-                      end: mention.end,
-                    }),
-                  );
-                  setInput(next);
-                  setMentionDismissed(true);
-                  inputRef.current?.focus();
-                }}
-              >
-                <Film size={11} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {input.slice(mention.start + 1, mention.end)}
-                </span>
-                <X size={10} className="shrink-0" aria-hidden="true" />
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-1" aria-label="Tagged items">
+            {mentions.map((mention) => {
+              const state = mentionState(snapshot, mention);
+              const text = input.slice(mention.start + 1, mention.end);
+              return (
+                <button
+                  key={mentionKey(mention)}
+                  type="button"
+                  data-stale={state === 'ok' ? undefined : state}
+                  className={`flex min-w-0 max-w-full items-center gap-1 rounded-sm border px-1.5 py-1 text-[10px] text-ink focus-visible:outline-2 focus-visible:outline-accent ${state === 'ok' ? 'border-accent/20 bg-accent/10 hover:border-accent' : 'border-danger/40 bg-danger/10 line-through hover:border-danger'}`}
+                  title={
+                    state === 'ok'
+                      ? `${MENTION_GROUPS[mention.kind]}: ${text}`
+                      : state === 'missing'
+                        ? 'Stale: this item was deleted'
+                        : 'Stale: this item changed after you tagged it'
+                  }
+                  aria-label={`Remove ${state === 'ok' ? '' : 'stale '}tag ${text}`}
+                  onClick={() => {
+                    const next =
+                      input.slice(0, mention.start) + input.slice(mention.end);
+                    setMentions(
+                      updateMentions(input, next, mentions, {
+                        start: mention.start,
+                        end: mention.end,
+                      }),
+                    );
+                    setInput(next);
+                    setMentionDismissed(true);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <MentionIcon kind={mention.kind} className="shrink-0" />
+                  <span className="truncate">{text}</span>
+                  {state === 'ok' ? null : (
+                    <span className="shrink-0 text-danger no-underline">
+                      stale
+                    </span>
+                  )}
+                  <X size={10} className="shrink-0" aria-hidden="true" />
+                </button>
+              );
+            })}
           </div>
         ) : null}
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 text-[9px] leading-snug text-ink-faint">
-            @ tags a video · Enter sends · Shift+Enter adds a line
+            @ tags clips, times, scenes and more · Enter sends · Shift+Enter
+            adds a line
           </span>
           {busy && (
             <Button
