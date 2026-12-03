@@ -1,9 +1,9 @@
-import type { ChatAssetMention } from '../../shared/contracts';
+import type { ChatMention } from '../../shared/contracts';
 import type { ChatScope } from '../../shared/chat-scope';
 
 export interface ChatDraft {
   readonly text: string;
-  readonly mentions: readonly ChatAssetMention[];
+  readonly mentions: readonly ChatMention[];
   readonly scope?: ChatScope;
 }
 export const EMPTY_CHAT_DRAFT: ChatDraft = {

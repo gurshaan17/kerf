@@ -12,7 +12,7 @@ import type {
   AnalysisKind,
   ChatProviderSetting,
   ChatContinuation,
-  ChatAssetMention,
+  ChatMention,
   ChatTurn,
   ChatConversation,
   ChatToolActivity,
@@ -128,7 +128,7 @@ export interface StudioState {
 
   sendChat: (
     message: string,
-    mentions?: readonly ChatAssetMention[],
+    mentions?: readonly ChatMention[],
     continuation?: ChatContinuation,
     scope?: ChatScope,
   ) => Promise<boolean>;

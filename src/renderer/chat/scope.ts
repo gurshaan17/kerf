@@ -1,18 +1,23 @@
 import type { ChatScope } from '../../shared/chat-scope';
-import type { ChatAssetMention, ProjectSnapshot } from '../../shared/contracts';
+import type { ChatMention, ProjectSnapshot } from '../../shared/contracts';
 
 export function composerScope(
   snapshot: ProjectSnapshot | null,
   selected: readonly string[],
   explicit: ChatScope | undefined,
-  mentions: readonly ChatAssetMention[],
+  mentions: readonly ChatMention[],
 ): ChatScope {
   if (explicit?.kind === 'project') return explicit;
-  const clipIds = [...new Set(explicit?.clipIds ?? selected)];
+  const clipIds = [
+    ...new Set([
+      ...(explicit?.clipIds ?? selected),
+      ...mentions.flatMap((m) => (m.kind === 'clip' ? [m.clipId] : [])),
+    ]),
+  ];
   const assetIds = [
     ...new Set([
       ...(explicit?.assetIds ?? []),
-      ...mentions.map((m) => m.assetId),
+      ...mentions.flatMap((m) => (m.kind === 'asset' ? [m.assetId] : [])),
     ]),
   ];
   if (!explicit && !clipIds.length && !assetIds.length)

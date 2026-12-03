@@ -1,5 +1,3 @@
-import type { ChatAssetMention } from '../../shared/contracts';
-
 export function mentionQuery(text: string, caret: number) {
   const match = /(?:^|\s)@([^@\n]*)$/.exec(text.slice(0, caret));
   if (!match) return null;
@@ -7,12 +5,14 @@ export function mentionQuery(text: string, caret: number) {
 }
 
 /** Keep tags attached to their text; editing a tag turns it back into plain text. */
-export function updateMentions(
+export function updateMentions<
+  T extends { readonly start: number; readonly end: number },
+>(
   before: string,
   after: string,
-  mentions: readonly ChatAssetMention[],
+  mentions: readonly T[],
   edit?: { start: number; end: number },
-): ChatAssetMention[] {
+): T[] {
   let start = 0;
   while (
     start < before.length &&

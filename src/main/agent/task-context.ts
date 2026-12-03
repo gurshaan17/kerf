@@ -1,7 +1,7 @@
 import type { ChatScope } from '../../shared/chat-scope';
 import { referenceFingerprint as fingerprint } from '../projects/reference-fingerprint';
 import type { EditReceipt, EditingReview } from '@kerf/tools';
-import type { ChatAssetMention, ProjectSnapshot } from '../../shared/contracts';
+import type { ChatMention, ProjectSnapshot } from '../../shared/contracts';
 import { editingContextSchema } from '../../shared/editing-context';
 import type { EditingContext, EditingTask } from '../../shared/editing-context';
 
@@ -22,7 +22,7 @@ export function beginTask(
   context: EditingContext,
   turnId: string,
   request: string,
-  mentions: readonly ChatAssetMention[],
+  mentions: readonly ChatMention[],
   snapshot: ProjectSnapshot,
   scope?: ChatScope,
 ): EditingTask {
@@ -52,8 +52,12 @@ export function beginTask(
       addReference(task, snapshot, 'asset', id, 'scope');
   }
   context.tasks.push(task);
-  for (const mention of mentions)
-    addReference(task, snapshot, 'asset', mention.assetId, 'scope');
+  for (const mention of mentions) {
+    if (mention.kind === 'asset')
+      addReference(task, snapshot, 'asset', mention.assetId, 'scope');
+    if (mention.kind === 'clip')
+      addReference(task, snapshot, 'clip', mention.clipId, 'scope');
+  }
   // Retain pending work before older completed tasks, while always retaining this turn.
   const latestOutput = [...context.tasks]
     .reverse()

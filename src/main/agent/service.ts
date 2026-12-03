@@ -2,6 +2,11 @@ import { captureHighlightOutputs } from './task-context';
 import type { EditingTask } from '../../shared/editing-context';
 import { createEditScope, validateChatScope } from '../projects/edit-scope';
 import { chatScopeSchema } from '../../shared/chat-scope';
+import {
+  mentionModelBlock,
+  normalizeMentions,
+  resolveMention,
+} from '../../shared/chat-mentions';
 import { isChatAdviceRequest } from '../../shared/chat-advice';
 import type { ChatScope } from '../../shared/chat-scope';
 import {
@@ -34,7 +39,7 @@ import type { ChatVisualReview } from '../../shared/contracts';
 import type { ChatEditVerification } from '../../shared/contracts';
 import type {
   ChatEvent,
-  ChatAssetMention,
+  ChatMention,
   ChatConversation,
   ChatTurn,
   ChatSendRequest,
@@ -179,10 +184,46 @@ export function visualReviewActivity(
 
 function chatModelMessage(
   message: string,
-  mentions: readonly ChatAssetMention[] = [],
+  mentions: readonly ChatMention[] = [],
+  snapshot: ProjectSnapshot | null = null,
 ): string {
-  if (!mentions.length) return message;
-  return `${message}\n\nTagged source videos (use these exact asset IDs with tools; these are references, not uploaded files):\n${JSON.stringify(mentions.map((mention) => ({ assetId: mention.assetId, start: mention.start, end: mention.end, mention: message.slice(mention.start, mention.end) })))}`;
+  return message + mentionModelBlock(message, mentions, snapshot);
+}
+
+export function validateMentions(
+  message: string,
+  mentions: readonly ChatMention[],
+  snapshot: ProjectSnapshot,
+): void {
+  if (mentions.length > 50) throw new Error('Tag up to 50 items per message.');
+  let previousEnd = 0;
+  for (const mention of mentions) {
+    if (
+      !Number.isInteger(mention.start) ||
+      !Number.isInteger(mention.end) ||
+      mention.start < previousEnd ||
+      mention.end <= mention.start ||
+      mention.end > message.length ||
+      message[mention.start] !== '@'
+    )
+      throw new Error('A tag is invalid. Remove it and tag the item again.');
+    const resolved = resolveMention(snapshot, mention);
+    if (resolved.status === 'missing')
+      throw new Error(
+        `Tagged ${mention.kind} ${message.slice(mention.start, mention.end)} is no longer in this project. Remove the tag and choose another.`,
+      );
+    if (resolved.status === 'changed')
+      throw new Error(
+        `Tagged ${mention.kind} ${message.slice(mention.start, mention.end)} changed after it was tagged. Remove the tag and tag it again.`,
+      );
+    previousEnd = mention.end;
+  }
+}
+
+interface ChatExchange {
+  readonly message: string;
+  readonly mentions: readonly ChatMention[];
+  readonly text: string;
 }
 
 /**
@@ -405,7 +446,7 @@ export class AgentService {
   private readonly options: AgentServiceOptions;
   private readonly now: () => number;
   private sessionId = `chat_${randomUUID()}`;
-  private readonly history: ModelMessage[] = [];
+  private readonly history: ChatExchange[] = [];
   private conversation: ChatConversation | null = null;
   private active: ActiveTurn | null = null;
   private projectId: string | null = null;
@@ -511,11 +552,15 @@ export class AgentService {
         const conversation = JSON.parse(row.payload_json) as ChatConversation;
         return {
           ...conversation,
-          turns: conversation.turns.map((turn) =>
-            turn.status === 'streaming'
-              ? { ...turn, status: 'aborted' as const }
-              : turn,
-          ),
+          turns: conversation.turns.map((turn) => ({
+            ...turn,
+            ...(turn.mentions
+              ? { mentions: normalizeMentions(turn.mentions) }
+              : {}),
+            ...(turn.status === 'streaming'
+              ? { status: 'aborted' as const }
+              : {}),
+          })),
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -567,15 +612,29 @@ export class AgentService {
       ...conversation.turns
         .filter((turn) => turn.status === 'done')
         .slice(-20)
-        .flatMap((turn) => [
-          {
-            role: 'user' as const,
-            content: chatModelMessage(turn.message, turn.mentions),
-          },
-          { role: 'assistant' as const, content: turn.text },
-        ]),
+        .map((turn) => ({
+          message: turn.message,
+          mentions: turn.mentions ?? [],
+          text: turn.text,
+        })),
     );
     return this.conversation!;
+  }
+
+  /** Earlier tags are re-resolved so the model sees which ones went stale. */
+  private historyMessages(): ModelMessage[] {
+    const snapshot = this.options.projects.current();
+    return this.history.flatMap((exchange) => [
+      {
+        role: 'user' as const,
+        content: chatModelMessage(
+          exchange.message,
+          exchange.mentions,
+          snapshot,
+        ),
+      },
+      { role: 'assistant' as const, content: exchange.text },
+    ]);
   }
 
   newConversation(): void {
@@ -732,33 +791,7 @@ export class AgentService {
       throw new Error('Open a project before chatting.');
     }
     const mentions = request.mentions ?? [];
-    if (mentions.length > 50)
-      throw new Error('Tag up to 50 videos per message.');
-    let previousEnd = 0;
-    for (const mention of mentions) {
-      if (
-        !Number.isInteger(mention.start) ||
-        !Number.isInteger(mention.end) ||
-        mention.start < previousEnd ||
-        mention.end <= mention.start ||
-        mention.end > message.length ||
-        message[mention.start] !== '@'
-      ) {
-        throw new Error(
-          'A video tag is invalid. Remove it and tag the video again.',
-        );
-      }
-      if (
-        !snapshot.assets.some(
-          (asset) => asset.id === mention.assetId && asset.kind === 'video',
-        )
-      ) {
-        throw new Error(
-          'A tagged video is no longer in this project. Remove the tag and choose another source.',
-        );
-      }
-      previousEnd = mention.end;
-    }
+    validateMentions(message, mentions, snapshot);
     const provider = this.options.providers.chatProvider();
     if (!provider) {
       throw new Error(
@@ -987,7 +1020,7 @@ export class AgentService {
     model: LanguageModel,
     snapshot: ProjectSnapshot,
     message: string,
-    mentions: readonly ChatAssetMention[],
+    mentions: readonly ChatMention[],
   ): Promise<void> {
     const adviceOnly = !turn.continuation && isChatAdviceRequest(message);
     const canSendImages = () => {
@@ -1037,8 +1070,11 @@ export class AgentService {
               '\nContinue uses only this stored result; inspect it and explain or request desktop review. Never start new analysis or edit the timeline. For explicit reanalysis only, call the original planning tool once with its saved input. Desktop Apply remains required.'
             : ''),
         messages: [
-          ...this.history,
-          { role: 'user', content: chatModelMessage(message, mentions) },
+          ...this.historyMessages(),
+          {
+            role: 'user',
+            content: chatModelMessage(message, mentions, snapshot),
+          },
         ],
         tools: createAgentToolSet(
           {
@@ -1314,12 +1350,9 @@ export class AgentService {
         return;
       }
 
-      this.history.push(
-        { role: 'user', content: chatModelMessage(message, mentions) },
-        { role: 'assistant', content: text },
-      );
-      if (this.history.length > 40) {
-        this.history.splice(0, this.history.length - 40);
+      this.history.push({ message, mentions, text });
+      if (this.history.length > 20) {
+        this.history.splice(0, this.history.length - 20);
       }
       this.emit({
         type: 'chat.done',

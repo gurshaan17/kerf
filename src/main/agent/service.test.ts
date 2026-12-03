@@ -11,7 +11,9 @@ import type {
   ProviderAccount,
 } from '../../shared/contracts';
 import type { ToolService } from '../tools/service';
-import { AgentService, createAgentToolSet } from './service';
+import { AgentService, createAgentToolSet, validateMentions } from './service';
+import { mentionFixture } from '../../shared/chat-mention-fixture';
+import { mentionFingerprint } from '../../shared/chat-mentions';
 import { openDatabase } from '../db';
 import { ProjectRepository } from '../projects';
 
@@ -1044,4 +1046,46 @@ it('retains approved highlight project and clip IDs in the originating inactive 
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+describe('validateMentions', () => {
+  it('accepts live tags and rejects stale or malformed ones', () => {
+    const snapshot = mentionFixture();
+    const marker = snapshot.project.sequence.markers[0]!;
+    const target = { kind: 'marker' as const, markerId: marker.id };
+    const tag = {
+      ...target,
+      start: 4,
+      end: 16,
+      fingerprint: mentionFingerprint(snapshot, target),
+    };
+    const message = 'Cut @Chapter two';
+    expect(() => validateMentions(message, [tag], snapshot)).not.toThrow();
+    expect(() =>
+      validateMentions(message, [{ ...tag, start: 3 }], snapshot),
+    ).toThrow(/invalid/);
+    const moved = {
+      ...snapshot,
+      project: {
+        ...snapshot.project,
+        sequence: {
+          ...snapshot.project.sequence,
+          markers: [{ ...marker, frame: 2 }],
+        },
+      },
+    };
+    expect(() => validateMentions(message, [tag], moved)).toThrow(
+      /changed after it was tagged/,
+    );
+    const deleted = {
+      ...moved,
+      project: {
+        ...moved.project,
+        sequence: { ...moved.project.sequence, markers: [] },
+      },
+    };
+    expect(() => validateMentions(message, [tag], deleted)).toThrow(
+      /no longer in this project/,
+    );
+  });
 });
